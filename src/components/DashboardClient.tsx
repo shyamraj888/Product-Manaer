@@ -7,6 +7,7 @@ import type { HistoryItem, ProductItem, SessionUser } from "./types";
 
 interface Props {
   user: SessionUser;
+  initialCategories: string[];
   initialProducts: ProductItem[];
   initialLogs: HistoryItem[];
 }
@@ -15,9 +16,9 @@ const STOP_WORDS = new Set(["a", "an", "the", "of", "for", "in", "on", "to", "wi
 const ALL_STATUSES = ["In Stock", "Low Stock", "Out of Stock"];
 const HUBS = ["Unit A · North", "Unit B · Central", "Unit C · East"];
 
-function getStatus(p: ProductItem) {
-  if (p.stock <= 0) return "Out of Stock";
-  if (p.stock < p.minStock) return "Low Stock";
+function getStatus(stock: number, minStock: number) {
+  if (stock <= 0) return "Out of Stock";
+  if (stock < minStock) return "Low Stock";
   return "In Stock";
 }
 
@@ -83,14 +84,20 @@ function Barcode({ sku }: { sku: string }) {
   );
 }
 
-export default function DashboardClient({ user, initialProducts, initialLogs }: Props) {
+export default function DashboardClient({ user, initialCategories, initialProducts, initialLogs }: Props) {
   const router = useRouter();
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const [categories, setCategories] = useState<string[]>(initialCategories);
+  const [newCategoryName, setNewCategoryName] = useState("");
   const [products, setProducts] = useState<ProductItem[]>(initialProducts);
   const [logs, setLogs] = useState<HistoryItem[]>(initialLogs);
   const [view, setView] = useState<"catalog" | "detail" | "history" | "analytics">("catalog");
   const [detailId, setDetailId] = useState<string | null>(null);
+
+  // Instant local pending stock deltas (only committed to DB on Submit click!)
+  const [pendingDeltas, setPendingDeltas] = useState<Record<string, number>>({});
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
 
   // Filters
   const [category, setCategory] = useState("ALL");
@@ -100,6 +107,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
   const [priceMax, setPriceMax] = useState(() => Math.max(150000, ...initialProducts.map((p) => Math.ceil(p.price / 5000) * 5000)));
   const [brandQuery, setBrandQuery] = useState("");
   const [search, setSearch] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [sortBy, setSortBy] = useState("newest");
   const [savedOnly, setSavedOnly] = useState(false);
 
@@ -109,6 +117,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
   // Bulk & modals
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkIds, setBulkIds] = useState<string[]>([]);
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
@@ -126,12 +135,31 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
     [products]
   );
 
+  const imgBySku = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of products) {
+      if (p.img) map[p.sku] = p.img;
+    }
+    return map;
+  }, [products]);
+
   const allBrands = useMemo(() => {
     const q = brandQuery.trim().toLowerCase();
     return Array.from(new Set(products.map((p) => p.brand)))
       .sort()
       .filter((b) => b.toLowerCase().includes(q));
   }, [products, brandQuery]);
+
+  const searchSuggestions = useMemo(() => {
+    const q = search.trim();
+    if (!q) return [];
+    return products
+      .map((p) => ({ p, score: scoreProduct(p, q) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map((x) => x.p);
+  }, [products, search]);
 
   function notify(msg: string) {
     setToast(msg);
@@ -146,25 +174,54 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
     }
   }
 
-  /* Zero-reload surgical stock adjustment backed by MongoDB Atlas */
-  async function adjustStock(id: string, delta: number) {
-    const res = await fetch(`/api/products/${id}/stock`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delta })
+  /* Instant local + / - staging (zero lag, no DB call until Submit!) */
+  function queueStockDelta(p: ProductItem, step: number) {
+    setPendingDeltas((prev) => {
+      const cur = prev[p.id] || 0;
+      const next = Math.max(-p.stock, cur + step);
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[p.id];
+        return copy;
+      }
+      return { ...prev, [p.id]: next };
     });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.product) {
-      setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
-    }
-    if (data.log) {
-      setLogs((prev) => [data.log, ...prev]);
-    }
-    if (data.unchanged) {
-      notify(`${data.product.sku} at 0`);
-    } else {
+  }
+
+  function cancelPendingDelta(id: string) {
+    setPendingDeltas((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  }
+
+  /* Single atomic DB submit when user clicks Submit */
+  async function submitStockDelta(id: string) {
+    const delta = pendingDeltas[id] || 0;
+    if (delta === 0) return;
+    setSubmittingId(id);
+    try {
+      const res = await fetch(`/api/products/${id}/stock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ delta })
+      });
+      if (!res.ok) {
+        notify("Update failed");
+        return;
+      }
+      const data = await res.json();
+      if (data.product) {
+        setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
+      }
+      if (data.log) {
+        setLogs((prev) => [data.log, ...prev]);
+      }
+      cancelPendingDelta(id);
       notify(`${data.product.sku}: ${data.product.stock} pc`);
+    } finally {
+      setSubmittingId(null);
     }
   }
 
@@ -203,22 +260,100 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
   }
 
   async function bulkRestock() {
-    await Promise.all(bulkIds.map((id) => adjustStock(id, 10)));
+    await Promise.all(
+      bulkIds.map((id) =>
+        fetch(`/api/products/${id}/stock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ delta: 10 })
+        }).then((r) => r.json())
+      )
+    );
+    const listRes = await fetch("/api/products");
+    if (listRes.ok) {
+      const d = await listRes.json();
+      setProducts(d.products || []);
+    }
+    refreshHistory();
     setBulkIds([]);
     setBulkMode(false);
     notify("Restocked +10");
   }
 
+  async function bulkDeleteSelected() {
+    if (bulkIds.length === 0) return;
+    const res = await fetch("/api/products/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: bulkIds })
+    });
+    if (!res.ok) {
+      notify("Delete failed");
+      return;
+    }
+    const data = await res.json();
+    const removedSet = new Set(data.ids || bulkIds);
+    setProducts((prev) => prev.filter((p) => !removedSet.has(p.id)));
+    setBulkIds([]);
+    setBulkDeleteConfirm(false);
+    setBulkMode(false);
+    refreshHistory();
+    notify(`Deleted ${data.deletedCount || removedSet.size}`);
+  }
+
   async function restockAllLow() {
-    const lowItems = products.filter((p) => getStatus(p) !== "In Stock");
-    await Promise.all(lowItems.map((p) => adjustStock(p.id, 20)));
+    const lowItems = products.filter((p) => getStatus(p.stock, p.minStock) !== "In Stock");
+    await Promise.all(
+      lowItems.map((p) =>
+        fetch(`/api/products/${p.id}/stock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ delta: 20 })
+        })
+      )
+    );
+    const listRes = await fetch("/api/products");
+    if (listRes.ok) {
+      const d = await listRes.json();
+      setProducts(d.products || []);
+    }
+    refreshHistory();
     setAdminOpen(false);
     notify(`Restocked ${lowItems.length}`);
   }
 
+  /* Category CRUD inside Admin panel */
+  async function handleAddCategory(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newCategoryName.trim();
+    if (!name) return;
+    const res = await fetch("/api/categories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      notify(data.error || "Failed");
+      return;
+    }
+    setCategories(data.categories || []);
+    setNewCategoryName("");
+    notify(`Added ${name}`);
+  }
+
+  async function handleRemoveCategory(name: string) {
+    const res = await fetch(`/api/categories?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+    if (!res.ok) return;
+    const data = await res.json();
+    setCategories(data.categories || []);
+    if (category === name) setCategory("ALL");
+    notify(`Removed ${name}`);
+  }
+
   function exportCSV() {
     const rows = [["SKU", "Brand", "Name", "Category", "Hub", "Supplier", "Price_INR", "Stock", "Min", "Status"]];
-    filtered.forEach((p) => rows.push([p.sku, p.brand, p.name, p.category, p.unit, p.supplier, String(p.price), String(p.stock), String(p.minStock), getStatus(p)]));
+    filtered.forEach((p) => rows.push([p.sku, p.brand, p.name, p.category, p.unit, p.supplier, String(p.price), String(p.stock), String(p.minStock), getStatus(p.stock, p.minStock)]));
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
@@ -229,7 +364,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
 
   function exportJSON() {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ products, logs }, null, 2)], { type: "application/json" }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ products, categories, logs }, null, 2)], { type: "application/json" }));
     a.download = "protech-backup.json";
     a.click();
     setAdminOpen(false);
@@ -260,7 +395,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
       .filter((p) => {
         if (category !== "ALL" && p.category !== category) return false;
         if (selectedBrands.length > 0 && !selectedBrands.includes(p.brand)) return false;
-        if (selectedStatuses.length > 0 && !selectedStatuses.includes(getStatus(p))) return false;
+        if (selectedStatuses.length > 0 && !selectedStatuses.includes(getStatus(p.stock, p.minStock))) return false;
         if (hubFilter !== "ALL" && p.unit !== hubFilter) return false;
         if (savedOnly && !p.watched) return false;
         if (p.price > priceMax) return false;
@@ -295,15 +430,15 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
   }, [logs, historyFilter, historyQuery]);
 
   const totalValue = filtered.reduce((s, p) => s + p.price * p.stock, 0);
-  const lowCount = products.filter((p) => getStatus(p) !== "In Stock").length;
+  const lowCount = products.filter((p) => getStatus(p.stock, p.minStock) !== "In Stock").length;
   const savedCount = products.filter((p) => p.watched).length;
   const activeDetail = products.find((p) => p.id === detailId) || null;
-  const healthyPct = products.length ? Math.round((products.filter((p) => getStatus(p) === "In Stock").length / products.length) * 100) : 0;
+  const healthyPct = products.length ? Math.round((products.filter((p) => getStatus(p.stock, p.minStock) === "In Stock").length / products.length) * 100) : 0;
 
   return (
     <div className="min-h-screen">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-white/10" style={{ background: "rgba(20,22,27,0.84)", backdropFilter: "blur(16px)" }}>
+      <header className="sticky top-0 z-30 border-b border-white/10" style={{ background: "rgba(18,20,26,0.82)", backdropFilter: "blur(16px)" }}>
         <div className="max-w-[1440px] mx-auto px-5 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-5 lg:gap-7">
             <button onClick={() => { resetFilters(); setView("catalog"); }} className="wordmark text-xl uppercase text-white">
@@ -326,17 +461,17 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
           </div>
 
           <div className="flex items-center gap-2 text-xs uppercase">
-            <button onClick={() => { setView("catalog"); setTimeout(() => searchRef.current?.focus(), 40); }} className="w-9 h-9 rounded-full glass hover:border-[#dfe31d]/50 text-white" title="Search">⌕</button>
-            <button onClick={() => { setBulkMode((v) => !v); setBulkIds([]); }} className={`hidden sm:inline-flex items-center h-9 px-3 rounded-full border transition ${bulkMode ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>Select</button>
-            <button onClick={exportCSV} className="hidden sm:inline-flex items-center h-9 px-3 rounded-full glass hover:border-[#dfe31d]/50 text-white">↓ CSV</button>
+            <button onClick={() => { setView("catalog"); setTimeout(() => searchRef.current?.focus(), 40); }} className="w-9 h-9 rounded-full glass hover:border-white/30 text-white" title="Search">⌕</button>
+            <button onClick={() => { setBulkMode((v) => !v); setBulkIds([]); setBulkDeleteConfirm(false); }} className={`hidden sm:inline-flex items-center h-9 px-3 rounded-full border transition ${bulkMode ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>Select</button>
+            <button onClick={exportCSV} className="hidden sm:inline-flex items-center h-9 px-3 rounded-full glass hover:border-white/30 text-white">↓ CSV</button>
             <button onClick={() => { setSavedOnly((v) => !v); setView("catalog"); }} className={`h-9 px-3 rounded-full border transition ${savedOnly ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>♥ {savedCount}</button>
-            <button onClick={() => setAdminOpen(true)} className="h-9 px-3 rounded-full glass hover:border-[#dfe31d]/50 text-white">Admin</button>
+            <button onClick={() => setAdminOpen(true)} className="h-9 px-3 rounded-full glass hover:border-white/30 text-white">Admin</button>
             <button onClick={handleLogout} className="hidden sm:inline-flex items-center h-9 px-3 rounded-full glass text-[#b4bcc8] hover:text-white">{user.name} · Out</button>
           </div>
         </div>
       </header>
 
-      {/* CATALOG WITH FULL LEFT FILTER SIDEBAR */}
+      {/* CATALOG */}
       {view === "catalog" && (
         <main className="max-w-[1440px] mx-auto px-5 lg:px-8 py-8 view-enter">
           <div className="flex flex-col lg:flex-row gap-8">
@@ -355,25 +490,23 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 Reset filters
               </button>
 
-              {/* Active Chips */}
               {(selectedBrands.length > 0 || selectedStatuses.length > 0 || hubFilter !== "ALL" || savedOnly) && (
                 <div className="flex flex-wrap gap-1.5">
                   {selectedBrands.map((b) => (
-                    <button key={b} onClick={() => setSelectedBrands((prev) => prev.filter((x) => x !== b))} className="h-7 px-3 rounded-full glass border-[#dfe31d]/40 text-[11px] uppercase text-white hover:text-[#dfe31d]">{b} ×</button>
+                    <button key={b} onClick={() => setSelectedBrands((prev) => prev.filter((x) => x !== b))} className="h-7 px-3 rounded-full glass text-[11px] uppercase text-white">{b} ×</button>
                   ))}
                   {selectedStatuses.map((s) => (
-                    <button key={s} onClick={() => setSelectedStatuses((prev) => prev.filter((x) => x !== s))} className="h-7 px-3 rounded-full glass border-[#dfe31d]/40 text-[11px] uppercase text-white hover:text-[#dfe31d]">{s} ×</button>
+                    <button key={s} onClick={() => setSelectedStatuses((prev) => prev.filter((x) => x !== s))} className="h-7 px-3 rounded-full glass text-[11px] uppercase text-white">{s} ×</button>
                   ))}
                   {hubFilter !== "ALL" && (
-                    <button onClick={() => setHubFilter("ALL")} className="h-7 px-3 rounded-full glass border-[#dfe31d]/40 text-[11px] uppercase text-white hover:text-[#dfe31d]">{hubFilter} ×</button>
+                    <button onClick={() => setHubFilter("ALL")} className="h-7 px-3 rounded-full glass text-[11px] uppercase text-white">{hubFilter} ×</button>
                   )}
                   {savedOnly && (
-                    <button onClick={() => setSavedOnly(false)} className="h-7 px-3 rounded-full glass border-[#dfe31d]/40 text-[11px] uppercase text-[#dfe31d]">Saved ×</button>
+                    <button onClick={() => setSavedOnly(false)} className="h-7 px-3 rounded-full glass text-[11px] uppercase text-[#dfe31d]">Saved ×</button>
                   )}
                 </div>
               )}
 
-              {/* Price Slider */}
               <div className="border-t border-white/10 pt-4">
                 <button onClick={() => setOpenAcc((a) => ({ ...a, price: !a.price }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
                   <span>Price</span>
@@ -390,7 +523,6 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 )}
               </div>
 
-              {/* Brand Filter */}
               <div className="border-t border-white/10 pt-4">
                 <button onClick={() => setOpenAcc((a) => ({ ...a, brand: !a.brand }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
                   <span>Brand</span>
@@ -398,18 +530,13 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 </button>
                 {openAcc.brand && (
                   <div className="pt-3 space-y-2.5">
-                    <input value={brandQuery} onChange={(e) => setBrandQuery(e.target.value)} aria-label="Search brands" className="w-full h-8 px-3 rounded-full bg-black/30 border border-white/10 text-xs text-white outline-none focus:border-[#dfe31d]/60" />
+                    <input value={brandQuery} onChange={(e) => setBrandQuery(e.target.value)} aria-label="Search brands" className="w-full h-8 px-3 rounded-full bg-black/30 border border-white/10 text-xs text-white outline-none focus:border-white/40" />
                     <div className="space-y-2 max-h-48 overflow-y-auto">
                       {allBrands.map((b) => {
                         const checked = selectedBrands.includes(b);
                         return (
                           <label key={b} className="flex items-center gap-2.5 text-xs uppercase text-white/90 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => setSelectedBrands((prev) => (checked ? prev.filter((x) => x !== b) : [...prev, b]))}
-                              className="accent-[#dfe31d] w-4 h-4 rounded"
-                            />
+                            <input type="checkbox" checked={checked} onChange={() => setSelectedBrands((prev) => (checked ? prev.filter((x) => x !== b) : [...prev, b]))} className="accent-[#dfe31d] w-4 h-4 rounded" />
                             <span>{b}</span>
                           </label>
                         );
@@ -419,7 +546,6 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 )}
               </div>
 
-              {/* Stock Status */}
               <div className="border-t border-white/10 pt-4">
                 <button onClick={() => setOpenAcc((a) => ({ ...a, status: !a.status }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
                   <span>Status</span>
@@ -431,12 +557,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                       const checked = selectedStatuses.includes(st);
                       return (
                         <label key={st} className="flex items-center gap-2.5 text-xs uppercase text-white/90 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => setSelectedStatuses((prev) => (checked ? prev.filter((x) => x !== st) : [...prev, st]))}
-                            className="accent-[#dfe31d] w-4 h-4 rounded"
-                          />
+                          <input type="checkbox" checked={checked} onChange={() => setSelectedStatuses((prev) => (checked ? prev.filter((x) => x !== st) : [...prev, st]))} className="accent-[#dfe31d] w-4 h-4 rounded" />
                           <span>{st}</span>
                         </label>
                       );
@@ -445,7 +566,6 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 )}
               </div>
 
-              {/* Hub Filter */}
               <div className="border-t border-white/10 pt-4">
                 <div className="text-xs uppercase text-[#98a0ae] mb-2">Hub</div>
                 <select value={hubFilter} onChange={(e) => setHubFilter(e.target.value)} className="w-full h-9 px-3 rounded-full glass text-xs uppercase text-white outline-none">
@@ -457,10 +577,10 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
 
             {/* RIGHT GRID */}
             <section className="flex-1 min-w-0 space-y-5">
-              {/* Tabs + Search + Sort */}
+              {/* Tabs + Search with Live Suggestions + Sort */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                 <div className="flex items-center gap-5 overflow-x-auto">
-                  {["ALL", "Smartphones", "Audio", "Kitchen", "Paints"].map((cat) => (
+                  {["ALL", ...categories].map((cat) => (
                     <button
                       key={cat}
                       onClick={() => setCategory(cat)}
@@ -472,13 +592,45 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <input
-                    ref={searchRef}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    aria-label="Search"
-                    className="h-9 w-44 sm:w-56 px-3.5 rounded-full glass text-xs text-white outline-none focus:border-[#dfe31d]/60"
-                  />
+                  {/* Search with autocomplete dropdown */}
+                  <div className="relative">
+                    <input
+                      ref={searchRef}
+                      value={search}
+                      onFocus={() => setShowSuggestions(true)}
+                      onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
+                      onChange={(e) => { setSearch(e.target.value); setShowSuggestions(true); }}
+                      aria-label="Search"
+                      className="h-9 w-48 sm:w-60 px-3.5 rounded-full glass text-xs text-white outline-none focus:border-white/40"
+                    />
+                    {showSuggestions && searchSuggestions.length > 0 && (
+                      <div className="absolute right-0 mt-2 w-72 rounded-2xl glass border border-white/15 shadow-2xl overflow-hidden z-40">
+                        {searchSuggestions.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onMouseDown={() => {
+                              setSearch(s.name);
+                              setShowSuggestions(false);
+                              setDetailId(s.id);
+                              setView("detail");
+                            }}
+                            className="w-full px-3 py-2 flex items-center gap-3 hover:bg-white/10 transition text-left"
+                          >
+                            <div className="w-9 h-9 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                              {s.img ? <img src={s.img} alt={s.name} className="w-full h-full object-contain" /> : <span className="text-[9px] text-black">{s.sku.slice(0, 4)}</span>}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs uppercase text-white truncate">{s.name}</div>
+                              <div className="text-[10px] uppercase text-[#98a0ae]">{s.brand} · {s.sku}</div>
+                            </div>
+                            <span className="text-xs text-[#dfe31d]">₹{s.price.toLocaleString("en-IN")}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="h-9 px-3 rounded-full glass text-xs uppercase text-white outline-none">
                     <option value="newest">Newest</option>
                     <option value="rating">Top rated</option>
@@ -490,13 +642,33 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                 </div>
               </div>
 
-              {/* Bulk Bar */}
-              {bulkMode && bulkIds.length > 0 && (
-                <div className="px-4 py-2.5 rounded-xl bg-[#252933] border border-[#dfe31d]/45 flex items-center justify-between text-xs uppercase">
-                  <span className="text-[#dfe31d]">{bulkIds.length} selected</span>
-                  <div className="flex gap-2">
-                    <button onClick={bulkRestock} className="px-3 py-1 rounded-full bg-[#dfe31d] text-[#080808]">+10 Restock</button>
-                    <button onClick={() => { setBulkMode(false); setBulkIds([]); }} className="px-2 py-1 text-white/80">Cancel</button>
+              {/* Bulk Bar (with Select All + Multiple Delete!) */}
+              {bulkMode && (
+                <div className="px-4 py-2.5 rounded-xl bg-[#1d2028] border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs uppercase">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[#dfe31d]">{bulkIds.length} selected</span>
+                    <button
+                      onClick={() => setBulkIds(bulkIds.length === filtered.length ? [] : filtered.map((p) => p.id))}
+                      className="text-white/80 hover:text-white underline"
+                    >
+                      {bulkIds.length === filtered.length ? "Clear all" : "Select all"}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {bulkIds.length > 0 && (
+                      <>
+                        <button onClick={bulkRestock} className="px-3 py-1 rounded-full glass text-white hover:border-[#dfe31d]/50">+10 Restock</button>
+                        {bulkDeleteConfirm ? (
+                          <>
+                            <button onClick={bulkDeleteSelected} className="px-3 py-1 rounded-full bg-[#dfe31d] text-[#080808]">Confirm Delete ({bulkIds.length})</button>
+                            <button onClick={() => setBulkDeleteConfirm(false)} className="px-2 py-1 text-white/80">No</button>
+                          </>
+                        ) : (
+                          <button onClick={() => setBulkDeleteConfirm(true)} className="px-3 py-1 rounded-full bg-white/10 border border-white/20 text-white hover:border-[#dfe31d]/60">Delete Selected</button>
+                        )}
+                      </>
+                    )}
+                    <button onClick={() => { setBulkMode(false); setBulkIds([]); setBulkDeleteConfirm(false); }} className="px-2 py-1 text-[#98a0ae]">Done</button>
                   </div>
                 </div>
               )}
@@ -515,7 +687,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                   <span className="text-xs uppercase text-[#98a0ae]">Low</span>
                   <span className="text-2xl text-[#dfe31d]">{lowCount}</span>
                 </div>
-                <button onClick={() => { setEditing(null); setModalOpen(true); }} className="glass rounded-xl hover:border-[#dfe31d]/60 text-white hover:text-[#dfe31d] px-4 py-3 text-sm uppercase tracking-widest transition">
+                <button onClick={() => { setEditing(null); setModalOpen(true); }} className="glass rounded-xl hover:border-white/35 text-white px-4 py-3 text-sm uppercase tracking-widest transition">
                   + Add Unit
                 </button>
               </div>
@@ -529,9 +701,12 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
                   {filtered.map((p) => {
-                    const st = getStatus(p);
-                    const pct = Math.min(100, Math.round((p.stock / Math.max(p.minStock * 3, 1)) * 100));
+                    const delta = pendingDeltas[p.id] || 0;
+                    const displayStock = p.stock + delta;
+                    const st = getStatus(displayStock, p.minStock);
+                    const pct = Math.min(100, Math.round((displayStock / Math.max(p.minStock * 3, 1)) * 100));
                     const isPicked = bulkIds.includes(p.id);
+                    const isSubmitting = submittingId === p.id;
                     return (
                       <article
                         key={p.id}
@@ -548,7 +723,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                       >
                         <div className={`relative aspect-[1/0.94] rounded-xl overflow-hidden flex items-center justify-center ${p.whiteStage ? "img-stage-white" : "bg-black/25"}`}>
                           <span className={`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[11px] uppercase backdrop-blur-md ${st === "Out of Stock" ? "bg-white/90 text-[#111]" : st === "Low Stock" ? "bg-[#17191f]/85 text-[#dfe31d] border border-[#dfe31d]/40" : "bg-[#17191f]/80 text-white border border-white/15"}`}>
-                            {st === "In Stock" ? "OK" : st === "Low Stock" ? `Low · ${p.stock}` : "Out"}
+                            {st === "In Stock" ? "OK" : st === "Low Stock" ? `Low · ${displayStock}` : "Out"}
                           </span>
                           <button
                             onClick={(e) => {
@@ -572,16 +747,36 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
                             <span><span className="text-[#dfe31d]">★</span> {p.rating.toFixed(1)}</span>
                           </div>
                           <div className="text-base uppercase text-white truncate">{p.name}</div>
-                          <div className="flex items-center justify-between pt-0.5">
+                          <div className="flex items-center justify-between pt-0.5 gap-2">
                             <span className="text-xl text-white">₹{p.price.toLocaleString("en-IN")}</span>
                             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                              <button onClick={() => adjustStock(p.id, -1)} className="w-7 h-7 rounded-full glass hover:border-[#dfe31d]/60 text-sm">-</button>
-                              <span className={`min-w-[36px] text-center text-xs ${p.stock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}>{p.stock}</span>
-                              <button onClick={() => adjustStock(p.id, 1)} className="w-7 h-7 rounded-full glass hover:border-[#dfe31d]/60 text-sm">+</button>
+                              <button onClick={() => queueStockDelta(p, -1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">-</button>
+                              <span className={`min-w-[36px] text-center text-xs ${delta !== 0 ? "text-[#dfe31d]" : displayStock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}>{displayStock}</span>
+                              <button onClick={() => queueStockDelta(p, 1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">+</button>
                             </div>
                           </div>
+
+                          {/* Instant Submit row appears only when user taps + or - */}
+                          {delta !== 0 && (
+                            <div className="flex items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                disabled={isSubmitting}
+                                onClick={() => submitStockDelta(p.id)}
+                                className="flex-1 h-7 rounded-full bg-[#dfe31d] text-[#080808] text-[11px] uppercase tracking-wider disabled:opacity-60"
+                              >
+                                {isSubmitting ? "..." : `Submit (${delta > 0 ? `+${delta}` : delta})`}
+                              </button>
+                              <button
+                                onClick={() => cancelPendingDelta(p.id)}
+                                className="h-7 px-2.5 rounded-full glass text-[11px] text-white/80"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+
                           <div className="h-1 rounded-full bg-white/10 overflow-hidden">
-                            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, background: p.stock === 0 ? "#52525b" : "#dfe31d" }} />
+                            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, background: displayStock === 0 ? "#52525b" : "#dfe31d" }} />
                           </div>
                         </div>
                       </article>
@@ -594,67 +789,84 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
         </main>
       )}
 
-      {/* DETAIL WITH BARCODE + TRANSFER + EDIT + DELETE */}
-      {view === "detail" && activeDetail && (
-        <main className="max-w-6xl mx-auto px-5 py-8 space-y-6 view-enter">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase">
-            <button onClick={() => setView("catalog")} className="text-[#b4bcc8] hover:text-white">← Back</button>
-            <div className="flex gap-2">
-              <button onClick={() => { setEditing(activeDetail); setModalOpen(true); }} className="h-8 px-4 rounded-full glass text-white">Edit</button>
-              <button onClick={() => transferHub(activeDetail)} className="h-8 px-4 rounded-full glass text-[#dfe31d]">Transfer</button>
-              {deleteConfirm === activeDetail.id ? (
-                <>
-                  <button onClick={() => deleteProduct(activeDetail)} className="h-8 px-4 rounded-full bg-[#dfe31d] text-[#080808]">Confirm</button>
-                  <button onClick={() => setDeleteConfirm(null)} className="h-8 px-3 rounded-full glass text-white">Cancel</button>
-                </>
-              ) : (
-                <button onClick={() => setDeleteConfirm(activeDetail.id)} className="h-8 px-4 rounded-full glass text-[#b4bcc8] hover:text-white">Delete</button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-            <div className="space-y-4">
-              <div className={`rounded-2xl p-8 flex items-center justify-center min-h-[380px] ${activeDetail.whiteStage ? "img-stage-white" : "glass"}`}>
-                {activeDetail.img ? <img src={activeDetail.img} alt={activeDetail.name} className="max-h-[340px] object-contain" /> : <span className="uppercase text-[#98a0ae]">{activeDetail.sku}</span>}
+      {/* DETAIL VIEW */}
+      {view === "detail" && activeDetail && (() => {
+        const delta = pendingDeltas[activeDetail.id] || 0;
+        const displayStock = activeDetail.stock + delta;
+        return (
+          <main className="max-w-6xl mx-auto px-5 py-8 space-y-6 view-enter">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase">
+              <button onClick={() => setView("catalog")} className="text-[#b4bcc8] hover:text-white">← Back</button>
+              <div className="flex gap-2">
+                <button onClick={() => { setEditing(activeDetail); setModalOpen(true); }} className="h-8 px-4 rounded-full glass text-white">Edit</button>
+                <button onClick={() => transferHub(activeDetail)} className="h-8 px-4 rounded-full glass text-[#dfe31d]">Transfer</button>
+                {deleteConfirm === activeDetail.id ? (
+                  <>
+                    <button onClick={() => deleteProduct(activeDetail)} className="h-8 px-4 rounded-full bg-[#dfe31d] text-[#080808]">Confirm</button>
+                    <button onClick={() => setDeleteConfirm(null)} className="h-8 px-3 rounded-full glass text-white">Cancel</button>
+                  </>
+                ) : (
+                  <button onClick={() => setDeleteConfirm(activeDetail.id)} className="h-8 px-4 rounded-full glass text-[#b4bcc8] hover:text-white">Delete</button>
+                )}
               </div>
-              <div className="flex justify-end"><Barcode sku={activeDetail.sku} /></div>
             </div>
 
-            <div className="space-y-5">
-              <div>
-                <div className="text-xs uppercase text-[#98a0ae]">{activeDetail.brand} · {activeDetail.sku} · {activeDetail.unit} · {activeDetail.supplier}</div>
-                <h1 className="title-reveal text-4xl uppercase mt-1">{activeDetail.name}</h1>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+              <div className="space-y-4">
+                <div className={`rounded-2xl p-8 flex items-center justify-center min-h-[380px] ${activeDetail.whiteStage ? "img-stage-white" : "glass"}`}>
+                  {activeDetail.img ? <img src={activeDetail.img} alt={activeDetail.name} className="max-h-[340px] object-contain" /> : <span className="uppercase text-[#98a0ae]">{activeDetail.sku}</span>}
+                </div>
+                <div className="flex justify-end"><Barcode sku={activeDetail.sku} /></div>
               </div>
 
-              <div className="flex items-end justify-between border-y border-white/10 py-4">
-                <span className="text-4xl text-white">₹{activeDetail.price.toLocaleString("en-IN")}</span>
-                <span className={`text-2xl ${activeDetail.stock < activeDetail.minStock ? "text-[#dfe31d]" : "text-white"}`}>
-                  {activeDetail.stock} <span className="text-xs text-[#98a0ae]">/ min {activeDetail.minStock}</span>
-                </span>
+              <div className="space-y-5">
+                <div>
+                  <div className="text-xs uppercase text-[#98a0ae]">{activeDetail.brand} · {activeDetail.sku} · {activeDetail.unit} · {activeDetail.supplier}</div>
+                  <h1 className="title-reveal text-4xl uppercase mt-1">{activeDetail.name}</h1>
+                </div>
+
+                <div className="flex items-end justify-between border-y border-white/10 py-4">
+                  <span className="text-4xl text-white">₹{activeDetail.price.toLocaleString("en-IN")}</span>
+                  <span className={`text-2xl ${delta !== 0 || displayStock < activeDetail.minStock ? "text-[#dfe31d]" : "text-white"}`}>
+                    {displayStock} <span className="text-xs text-[#98a0ae]">/ min {activeDetail.minStock}</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 gap-2">
+                  {[-10, -1, 1, 10].map((d) => (
+                    <button key={d} onClick={() => queueStockDelta(activeDetail, d)} className="h-11 rounded-full glass hover:border-white/40 text-sm">
+                      {d > 0 ? `+${d}` : d}
+                    </button>
+                  ))}
+                </div>
+
+                {delta !== 0 && (
+                  <div className="flex gap-2">
+                    <button
+                      disabled={submittingId === activeDetail.id}
+                      onClick={() => submitStockDelta(activeDetail.id)}
+                      className="flex-1 h-12 rounded-full bg-[#dfe31d] text-[#080808] uppercase tracking-widest text-sm"
+                    >
+                      {submittingId === activeDetail.id ? "..." : `Submit Change (${delta > 0 ? `+${delta}` : delta})`}
+                    </button>
+                    <button onClick={() => cancelPendingDelta(activeDetail.id)} className="px-5 h-12 rounded-full glass text-white uppercase text-xs">Cancel</button>
+                  </div>
+                )}
+
+                <button onClick={() => queueStockDelta(activeDetail, 25)} className="w-full h-11 rounded-full glass border-[#dfe31d]/45 text-[#dfe31d] uppercase tracking-widest text-xs">
+                  Stage +25
+                </button>
+
+                <button onClick={() => { setHistoryFilter("ALL"); setHistoryQuery(activeDetail.sku); refreshHistory(); setView("history"); }} className="w-full h-11 rounded-full glass text-white uppercase text-xs tracking-widest">
+                  History
+                </button>
               </div>
-
-              <div className="grid grid-cols-4 gap-2">
-                {[-10, -1, 1, 10].map((d) => (
-                  <button key={d} onClick={() => adjustStock(activeDetail.id, d)} className="h-11 rounded-full glass hover:border-[#dfe31d]/60 text-sm">
-                    {d > 0 ? `+${d}` : d}
-                  </button>
-                ))}
-              </div>
-
-              <button onClick={() => adjustStock(activeDetail.id, 25)} className="w-full h-12 rounded-full bg-[#252933] border border-[#dfe31d]/55 text-[#dfe31d] uppercase tracking-widest">
-                Restock +25
-              </button>
-
-              <button onClick={() => { setHistoryFilter("ALL"); setHistoryQuery(activeDetail.sku); refreshHistory(); setView("history"); }} className="w-full h-11 rounded-full glass text-white uppercase text-xs tracking-widest">
-                History
-              </button>
             </div>
-          </div>
-        </main>
-      )}
+          </main>
+        );
+      })()}
 
-      {/* HISTORY */}
+      {/* HISTORY WITH PRODUCT THUMBNAIL BEFORE NAME */}
       {view === "history" && (
         <main className="max-w-6xl mx-auto px-5 py-8 space-y-5 view-enter">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -681,31 +893,41 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
             {filteredLogs.length === 0 ? (
               <div className="p-10 text-center text-xs uppercase text-[#98a0ae]">No records</div>
             ) : (
-              filteredLogs.map((l) => (
-                <div
-                  key={l.id}
-                  onClick={() => {
-                    const match = products.find((p) => p.sku === l.sku);
-                    if (match) { setDetailId(match.id); setView("detail"); }
-                  }}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-white/5 transition cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] uppercase border ${l.type === "Stock In" || l.type === "Created" ? "border-[#dfe31d]/40 text-[#dfe31d]" : "border-white/15 text-white/80"}`}>{l.type}</span>
-                    <div className="min-w-0">
-                      <div className="text-sm uppercase text-white truncate">{l.name}</div>
-                      <div className="text-[11px] uppercase text-[#98a0ae]">{l.sku} · {l.actor}</div>
+              filteredLogs.map((l) => {
+                const thumb = imgBySku[l.sku];
+                return (
+                  <div
+                    key={l.id}
+                    onClick={() => {
+                      const match = products.find((p) => p.sku === l.sku);
+                      if (match) { setDetailId(match.id); setView("detail"); }
+                    }}
+                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-white/5 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] uppercase border shrink-0 ${l.type === "Stock In" || l.type === "Created" ? "border-[#dfe31d]/40 text-[#dfe31d]" : "border-white/15 text-white/80"}`}>{l.type}</span>
+                      <div className="w-9 h-9 rounded-lg bg-white/95 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                        {thumb ? (
+                          <img src={thumb} alt={l.name} className="w-full h-full object-contain" />
+                        ) : (
+                          <span className="text-[9px] text-black uppercase">{l.sku.slice(0, 4)}</span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm uppercase text-white truncate">{l.name}</div>
+                        <div className="text-[11px] uppercase text-[#98a0ae]">{l.sku} · {l.actor}</div>
+                      </div>
                     </div>
+                    <div className={`text-lg shrink-0 ${l.delta.startsWith("+") ? "text-[#dfe31d]" : "text-white"}`}>{l.delta}</div>
                   </div>
-                  <div className={`text-lg ${l.delta.startsWith("+") ? "text-[#dfe31d]" : "text-white"}`}>{l.delta}</div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </main>
       )}
 
-      {/* ANALYTICS WITH DONUT + CATEGORY + HUB BARS */}
+      {/* ANALYTICS */}
       {view === "analytics" && (
         <main className="max-w-5xl mx-auto px-5 py-8 space-y-6 view-enter">
           <h1 className="title-reveal text-5xl uppercase leading-none">Analytics</h1>
@@ -714,11 +936,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
               <div className="relative w-36 h-36 flex items-center justify-center">
                 <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
                   <circle cx="70" cy="70" r="54" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="12" />
-                  <circle
-                    cx="70" cy="70" r="54" fill="none" stroke="#dfe31d" strokeWidth="12" strokeLinecap="round"
-                    strokeDasharray={2 * Math.PI * 54}
-                    strokeDashoffset={2 * Math.PI * 54 * (1 - healthyPct / 100)}
-                  />
+                  <circle cx="70" cy="70" r="54" fill="none" stroke="#dfe31d" strokeWidth="12" strokeLinecap="round" strokeDasharray={2 * Math.PI * 54} strokeDashoffset={2 * Math.PI * 54 * (1 - healthyPct / 100)} />
                 </svg>
                 <span className="absolute text-3xl text-white">{healthyPct}%</span>
               </div>
@@ -726,7 +944,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
             </div>
 
             <div className="md:col-span-2 glass rounded-2xl p-6 space-y-4">
-              {["Smartphones", "Audio", "Kitchen", "Paints"].map((cat) => {
+              {categories.map((cat) => {
                 const val = products.filter((p) => p.category === cat).reduce((s, p) => s + p.price * p.stock, 0);
                 const maxVal = Math.max(1, products.reduce((s, p) => s + p.price * p.stock, 0));
                 return (
@@ -764,19 +982,44 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
         </main>
       )}
 
-      {/* ADMIN MODAL */}
+      {/* ADMIN MODAL (Includes Manage Categories!) */}
       {adminOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(10,12,16,0.78)", backdropFilter: "blur(10px)" }} onClick={(e) => e.target === e.currentTarget && setAdminOpen(false)}>
-          <div className="w-full max-w-xs rounded-2xl glass p-5 space-y-3 view-enter">
+          <div className="w-full max-w-sm rounded-2xl glass p-5 space-y-4 view-enter">
             <div className="flex justify-between items-center">
               <h2 className="text-xl uppercase text-white">Admin</h2>
               <button onClick={() => setAdminOpen(false)} className="w-7 h-7 rounded-full bg-white/10 text-white">×</button>
             </div>
-            <button onClick={() => { setAdminOpen(false); setEditing(null); setModalOpen(true); }} className="w-full h-10 rounded-full bg-[#252933] border border-[#dfe31d]/50 text-[#dfe31d] text-xs uppercase">+ Add Unit</button>
-            <button onClick={restockAllLow} className="w-full h-10 rounded-full glass text-white text-xs uppercase">Restock Low (+20)</button>
-            <button onClick={() => { setAdminOpen(false); exportCSV(); }} className="w-full h-10 rounded-full glass text-white text-xs uppercase">↓ CSV</button>
-            <button onClick={exportJSON} className="w-full h-10 rounded-full glass text-white text-xs uppercase">↓ JSON Backup</button>
-            <button onClick={handleLogout} className="w-full h-10 rounded-full bg-black/30 text-[#b4bcc8] text-xs uppercase">Sign Out</button>
+
+            {/* Categories Manager */}
+            <div className="space-y-2 border-b border-white/10 pb-4">
+              <div className="text-[11px] uppercase text-[#98a0ae]">Categories</div>
+              <form onSubmit={handleAddCategory} className="flex gap-2">
+                <input
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  aria-label="New category"
+                  className="flex-1 h-9 px-3 rounded-full bg-black/30 border border-white/10 text-xs text-white outline-none focus:border-white/40"
+                />
+                <button type="submit" className="h-9 px-4 rounded-full bg-[#252933] border border-[#dfe31d]/50 text-[#dfe31d] text-xs uppercase">Add</button>
+              </form>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {categories.map((cat) => (
+                  <span key={cat} className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] uppercase text-white flex items-center gap-1.5">
+                    {cat}
+                    <button onClick={() => handleRemoveCategory(cat)} className="text-[#98a0ae] hover:text-[#dfe31d]">×</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button onClick={() => { setAdminOpen(false); setEditing(null); setModalOpen(true); }} className="w-full h-10 rounded-full bg-[#252933] border border-[#dfe31d]/50 text-[#dfe31d] text-xs uppercase">+ Add Unit</button>
+              <button onClick={restockAllLow} className="w-full h-10 rounded-full glass text-white text-xs uppercase">Restock Low (+20)</button>
+              <button onClick={() => { setAdminOpen(false); exportCSV(); }} className="w-full h-10 rounded-full glass text-white text-xs uppercase">↓ CSV</button>
+              <button onClick={exportJSON} className="w-full h-10 rounded-full glass text-white text-xs uppercase">↓ JSON Backup</button>
+              <button onClick={handleLogout} className="w-full h-10 rounded-full bg-black/30 text-[#b4bcc8] text-xs uppercase">Sign Out</button>
+            </div>
           </div>
         </div>
       )}
@@ -784,6 +1027,7 @@ export default function DashboardClient({ user, initialProducts, initialLogs }: 
       <ProductModal
         open={modalOpen}
         editing={editing}
+        categories={categories}
         onClose={() => setModalOpen(false)}
         onSaved={(prod, isEdit) => {
           setProducts((prev) => (isEdit ? prev.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...prev]));

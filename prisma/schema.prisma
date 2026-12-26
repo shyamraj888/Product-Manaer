@@ -17,6 +17,12 @@ model User {
   logs         HistoryLog[]
 }
 
+model Category {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String   @unique
+  createdAt DateTime @default(now())
+}
+
 model Product {
   id          String       @id @default(auto()) @map("_id") @db.ObjectId
   sku         String       @unique

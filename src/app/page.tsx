@@ -5,14 +5,25 @@ import DashboardClient from "@/components/DashboardClient";
 
 export const dynamic = "force-dynamic";
 
+const DEFAULT_CATEGORIES = ["Smartphones", "Audio", "Kitchen", "Paints"];
+
 export default async function HomePage() {
   const session = getSession();
   if (!session) redirect("/login");
 
-  const [products, logs] = await Promise.all([
+  const [products, logs, dbCats] = await Promise.all([
     prisma.product.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.historyLog.findMany({ orderBy: { createdAt: "desc" }, take: 150 })
+    prisma.historyLog.findMany({ orderBy: { createdAt: "desc" }, take: 150 }),
+    prisma.category.findMany({ orderBy: { createdAt: "asc" } })
   ]);
+
+  let categories = dbCats.map((c) => c.name);
+  if (categories.length === 0) {
+    for (const name of DEFAULT_CATEGORIES) {
+      await prisma.category.upsert({ where: { name }, update: {}, create: { name } });
+    }
+    categories = DEFAULT_CATEGORIES;
+  }
 
   return (
     <DashboardClient
@@ -22,6 +33,7 @@ export default async function HomePage() {
         name: session.name,
         role: session.role
       }}
+      initialCategories={categories}
       initialProducts={products.map((p) => ({
         ...p,
         createdAt: p.createdAt.toISOString()

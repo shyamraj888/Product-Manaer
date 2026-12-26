@@ -6,11 +6,12 @@ import type { ProductItem } from "./types";
 interface Props {
   open: boolean;
   editing: ProductItem | null;
+  categories: string[];
   onClose: () => void;
   onSaved: (product: ProductItem, isEdit: boolean) => void;
 }
 
-export default function ProductModal({ open, editing, onClose, onSaved }: Props) {
+export default function ProductModal({ open, editing, categories, onClose, onSaved }: Props) {
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
   const [sku, setSku] = useState("");
@@ -62,7 +63,7 @@ export default function ProductModal({ open, editing, onClose, onSaved }: Props)
       setName("");
       setBrand("");
       setSku("");
-      setCategory("Smartphones");
+      setCategory(categories[0] || "Smartphones");
       setUnit("Unit A · North");
       setPrice("0");
       setStock("1");
@@ -252,10 +253,9 @@ export default function ProductModal({ open, editing, onClose, onSaved }: Props)
             <label className="space-y-1 block">
               <span className="text-[11px] uppercase text-[#98a0ae]">Category</span>
               <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none">
-                <option>Smartphones</option>
-                <option>Audio</option>
-                <option>Kitchen</option>
-                <option>Paints</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
               </select>
             </label>
             <label className="space-y-1 block">
@@ -309,15 +309,17 @@ export default function ProductModal({ open, editing, onClose, onSaved }: Props)
                 </div>
                 {webStatus && <div className="text-[11px] uppercase text-[#98a0ae]">{webStatus}</div>}
                 {webResults.length > 0 && (
-                  <div className="grid grid-cols-4 gap-2 max-h-32 overflow-y-auto">
+                  <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto">
                     {webResults.map((r) => (
                       <button
                         type="button"
                         key={r.url}
+                        title={r.title}
                         onClick={() => { setImgUrl(r.url); setWhiteStage(r.white); }}
-                        className={`h-16 rounded-lg bg-white p-1 border-2 ${imgUrl === r.url ? "border-[#dfe31d]" : "border-transparent"}`}
+                        className={`h-20 rounded-lg bg-white p-1 border-2 flex flex-col items-center justify-center overflow-hidden ${imgUrl === r.url ? "border-[#dfe31d]" : "border-transparent hover:border-slate-300"}`}
                       >
-                        <img src={r.url} alt={r.title} className="w-full h-full object-contain" />
+                        <img src={r.url} alt={r.title} className="w-full h-14 object-contain" />
+                        <span className="text-[9px] text-black truncate w-full text-center">{r.title}</span>
                       </button>
                     ))}
                   </div>
