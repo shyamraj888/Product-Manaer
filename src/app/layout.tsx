@@ -1,0 +1,29 @@
+import type { Metadata } from "next";
+import { Oswald } from "next/font/google";
+import "./globals.css";
+
+const oswald = Oswald({
+  subsets: ["latin"],
+  weight: ["300", "400", "500"],
+  variable: "--font-oswald"
+});
+
+export const metadata: Metadata = {
+  title: "Protech — Inventory",
+  description: "Full-stack product unit management"
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={oswald.variable}>
+      <body className="font-oswald tracking-wide">
+        <div className="motion-bg">
+          <div className="orb orb-1" />
+          <div className="orb orb-2" />
+          <div className="orb orb-3" />
+        </div>
+        <div className="relative z-10">{children}</div>
+      </body>
+    </html>
+  );
+}
