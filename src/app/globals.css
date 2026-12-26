@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --bg: #101216;
-  --surface: #181b21;
+  --bg: #0f1116;
+  --surface: #181b22;
   --accent: #dfe31d;
   --text: #f5f6f8;
   --muted: #98a0ae;
@@ -20,12 +20,12 @@ body {
   padding: 0;
   min-height: 100vh;
   color: var(--text);
-  background: linear-gradient(180deg, #14171d 0%, #0d0f13 100%);
+  background: linear-gradient(180deg, #161921 0%, #0d0f14 100%);
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
-/* Pure neutral motion graphics background (ZERO yellow in background) */
+/* Clearly visible neutral motion graphics background (ZERO yellow in background) */
 .motion-bg {
   position: fixed;
   inset: 0;
@@ -33,75 +33,98 @@ body {
   z-index: 0;
   overflow: hidden;
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
-  background-size: 64px 64px;
-  animation: gridDrift 26s linear infinite;
+    linear-gradient(to right, rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+    radial-gradient(rgba(255, 255, 255, 0.16) 1.2px, transparent 1.2px);
+  background-size: 64px 64px, 64px 64px, 64px 64px;
+  animation: gridDrift 18s linear infinite;
 }
 
 @keyframes gridDrift {
-  from { background-position: 0 0; }
-  to { background-position: 64px 64px; }
+  from { background-position: 0 0, 0 0, 0 0; }
+  to { background-position: 64px 64px, 64px 64px, 64px 64px; }
 }
 
 .orb {
   position: absolute;
   border-radius: 999px;
-  filter: blur(110px);
+  filter: blur(95px);
   will-change: transform;
 }
 
 .orb-1 {
-  width: 480px;
-  height: 480px;
-  background: rgba(148, 163, 184, 0.14);
-  top: -140px;
-  left: -120px;
-  animation: roamOne 20s ease-in-out infinite alternate;
+  width: 500px;
+  height: 500px;
+  background: rgba(148, 163, 184, 0.24);
+  top: -120px;
+  left: -100px;
+  animation: roamOne 16s ease-in-out infinite alternate;
 }
 
 .orb-2 {
-  width: 520px;
-  height: 520px;
-  background: rgba(226, 232, 240, 0.08);
+  width: 540px;
+  height: 540px;
+  background: rgba(226, 232, 240, 0.16);
   bottom: -160px;
   right: -120px;
-  animation: roamTwo 24s ease-in-out infinite alternate;
+  animation: roamTwo 20s ease-in-out infinite alternate;
 }
 
 .orb-3 {
-  width: 340px;
-  height: 340px;
-  background: rgba(100, 116, 139, 0.12);
-  top: 42%;
-  left: 40%;
-  animation: roamThree 22s ease-in-out infinite alternate;
+  width: 360px;
+  height: 360px;
+  background: rgba(100, 116, 139, 0.22);
+  top: 40%;
+  left: 38%;
+  animation: roamThree 18s ease-in-out infinite alternate;
 }
 
-/* Crisp rotating geometric rings */
+/* Clearly visible rotating geometric rings with orbiting node */
 .geo-ring {
   position: fixed;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1.2px solid rgba(255, 255, 255, 0.14);
   pointer-events: none;
   z-index: 0;
 }
 
+.geo-ring::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.55);
+}
+
 .geo-ring-1 {
-  width: 540px;
-  height: 540px;
-  top: -160px;
-  right: -180px;
+  width: 520px;
+  height: 520px;
+  top: -150px;
+  right: -160px;
   border-style: dashed;
-  animation: spinSlow 60s linear infinite;
+  animation: spinSlow 44s linear infinite;
 }
 
 .geo-ring-2 {
-  width: 380px;
-  height: 380px;
-  bottom: -140px;
-  left: -120px;
-  animation: spinReverse 48s linear infinite;
+  width: 360px;
+  height: 360px;
+  bottom: -120px;
+  left: -100px;
+  animation: spinReverse 36s linear infinite;
+}
+
+.geo-ring-3 {
+  width: 240px;
+  height: 240px;
+  top: 46%;
+  right: 8%;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-style: dotted;
+  animation: spinSlow 28s linear infinite;
 }
 
 @keyframes spinSlow { to { transform: rotate(360deg); } }
@@ -109,13 +132,13 @@ body {
 
 @keyframes roamOne {
   0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(32vw, 18vh) scale(1.12); }
+  50% { transform: translate(34vw, 18vh) scale(1.14); }
   100% { transform: translate(58vw, 6vh) scale(0.95); }
 }
 
 @keyframes roamTwo {
   0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(-26vw, -20vh) scale(1.15); }
+  50% { transform: translate(-26vw, -20vh) scale(1.16); }
   100% { transform: translate(-48vw, -8vh) scale(1.02); }
 }
 
@@ -124,29 +147,29 @@ body {
   100% { transform: translate(18vw, -16vh) scale(1.18); }
 }
 
-/* Subtle diagonal light sweep across viewport */
+/* Visible diagonal light sweep */
 .sweep-line {
   position: fixed;
   top: 0;
   bottom: 0;
-  width: 240px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.025), transparent);
+  width: 260px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.065), transparent);
   transform: skewX(-18deg);
   pointer-events: none;
   z-index: 0;
-  animation: sweepAcross 16s linear infinite;
+  animation: sweepAcross 11s linear infinite;
 }
 
 @keyframes sweepAcross {
-  0% { left: -320px; }
-  100% { left: 115vw; }
+  0% { left: -340px; }
+  100% { left: 118vw; }
 }
 
 .glass {
-  background: rgba(24, 27, 34, 0.62);
+  background: rgba(22, 25, 32, 0.68);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .wordmark {
@@ -156,17 +179,30 @@ body {
 
 .wordmark:hover {
   letter-spacing: 0.24em;
-  color: #ffffff;
+  color: var(--accent);
 }
 
+/* Restored signature yellow shimmer animation on headings */
 .title-reveal {
-  color: #f5f6f8;
+  position: relative;
+  display: inline-block;
+  background: linear-gradient(120deg, #ffffff 0%, #ffffff 38%, #dfe31d 50%, #ffffff 62%, #ffffff 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   letter-spacing: 0.04em;
+  animation: textShimmer 5.5s ease-in-out infinite;
+}
+
+@keyframes textShimmer {
+  0%, 55% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
 }
 
 .outline-num {
   color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.28);
+  -webkit-text-stroke: 1px rgba(223, 227, 29, 0.45);
 }
 
 .img-stage-white {
@@ -190,6 +226,6 @@ body {
 
 .pt-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.65);
+  border-color: rgba(223, 227, 29, 0.35);
+  box-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.7);
 }

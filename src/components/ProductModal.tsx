@@ -7,15 +7,20 @@ interface Props {
   open: boolean;
   editing: ProductItem | null;
   categories: string[];
+  brands: string[];
+  onCategoriesChange: (next: string[]) => void;
   onClose: () => void;
   onSaved: (product: ProductItem, isEdit: boolean) => void;
 }
 
-export default function ProductModal({ open, editing, categories, onClose, onSaved }: Props) {
+export default function ProductModal({ open, editing, categories, brands, onCategoriesChange, onClose, onSaved }: Props) {
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
+  const [addingBrand, setAddingBrand] = useState(false);
   const [sku, setSku] = useState("");
   const [category, setCategory] = useState("Smartphones");
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCat, setNewCat] = useState("");
   const [unit, setUnit] = useState("Unit A · North");
   const [price, setPrice] = useState("0");
   const [stock, setStock] = useState("1");
@@ -48,8 +53,11 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
     if (editing) {
       setName(editing.name);
       setBrand(editing.brand);
+      setAddingBrand(false);
       setSku(editing.sku);
       setCategory(editing.category);
+      setAddingCat(false);
+      setNewCat("");
       setUnit(editing.unit);
       setPrice(String(editing.price));
       setStock(String(editing.stock));
@@ -61,9 +69,12 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
       setWebQuery(editing.name);
     } else {
       setName("");
-      setBrand("");
+      setBrand(brands[0] || "");
+      setAddingBrand(brands.length === 0);
       setSku("");
       setCategory(categories[0] || "Smartphones");
+      setAddingCat(false);
+      setNewCat("");
       setUnit("Unit A · North");
       setPrice("0");
       setStock("1");
@@ -159,6 +170,30 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
     im.src = dataUrl;
   }
 
+  async function handleInlineAddCategory() {
+    const trimmed = newCat.trim();
+    if (!trimmed) return;
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not add category");
+        return;
+      }
+      onCategoriesChange(data.categories || []);
+      setCategory(trimmed);
+      setNewCat("");
+      setAddingCat(false);
+      setError("");
+    } catch {
+      setError("Network error");
+    }
+  }
+
   async function handleWebSearch() {
     const q = (webQuery || `${brand} ${name}`).trim();
     if (!q) return;
@@ -240,8 +275,35 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
               <input required value={name} onChange={(e) => setName(e.target.value)} className="w-full h-10 px-3.5 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
             </label>
             <label className="space-y-1 block">
-              <span className="text-[11px] uppercase text-[#98a0ae]">Brand *</span>
-              <input required value={brand} onChange={(e) => setBrand(e.target.value)} className="w-full h-10 px-3.5 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] uppercase text-[#98a0ae]">Company / Brand *</span>
+                {brands.length > 0 && (
+                  <button type="button" onClick={() => { setAddingBrand((v) => !v); if (!addingBrand) setBrand(""); }} className="text-[10px] uppercase text-[#dfe31d]">
+                    {addingBrand ? "Select existing" : "+ New"}
+                  </button>
+                )}
+              </div>
+              {addingBrand || brands.length === 0 ? (
+                <input required value={brand} onChange={(e) => setBrand(e.target.value)} className="w-full h-10 px-3.5 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
+              ) : (
+                <select
+                  value={brand}
+                  onChange={(e) => {
+                    if (e.target.value === "__NEW__") {
+                      setAddingBrand(true);
+                      setBrand("");
+                    } else {
+                      setBrand(e.target.value);
+                    }
+                  }}
+                  className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60"
+                >
+                  {brands.map((b) => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                  <option value="__NEW__">+ Add new brand</option>
+                </select>
+              )}
             </label>
           </div>
 
@@ -250,14 +312,34 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
               <span className="text-[11px] uppercase text-[#98a0ae]">SKU</span>
               <input value={sku} onChange={(e) => setSku(e.target.value)} className="w-full h-10 px-3.5 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
             </label>
-            <label className="space-y-1 block">
-              <span className="text-[11px] uppercase text-[#98a0ae]">Category</span>
-              <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none">
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </label>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] uppercase text-[#98a0ae]">Category</span>
+                <button type="button" onClick={() => setAddingCat((v) => !v)} className="text-[10px] uppercase text-[#dfe31d]">
+                  {addingCat ? "Cancel" : "+ New"}
+                </button>
+              </div>
+              {addingCat ? (
+                <div className="flex gap-1.5">
+                  <input value={newCat} onChange={(e) => setNewCat(e.target.value)} className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
+                  <button type="button" onClick={handleInlineAddCategory} className="h-10 px-3 rounded-xl bg-[#252933] border border-[#dfe31d]/50 text-[#dfe31d] text-xs uppercase">Add</button>
+                </div>
+              ) : (
+                <select
+                  value={category}
+                  onChange={(e) => {
+                    if (e.target.value === "__NEW__") setAddingCat(true);
+                    else setCategory(e.target.value);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none"
+                >
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                  <option value="__NEW__">+ Add new category</option>
+                </select>
+              )}
+            </div>
             <label className="space-y-1 block">
               <span className="text-[11px] uppercase text-[#98a0ae]">Hub</span>
               <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none">
@@ -306,6 +388,14 @@ export default function ProductModal({ open, editing, categories, onClose, onSav
                 <div className="flex gap-2">
                   <input value={webQuery} onChange={(e) => setWebQuery(e.target.value)} className="flex-1 h-9 px-3 rounded-full bg-black/30 border border-white/10 text-xs text-white outline-none" />
                   <button type="button" onClick={handleWebSearch} className="h-9 px-4 rounded-full bg-[#2a2f3a] border border-[#dfe31d]/45 text-[#dfe31d] text-xs uppercase">Find</button>
+                  <a
+                    href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent((webQuery || `${brand} ${name}`).trim() + " product png")}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3 rounded-full bg-white/5 border border-white/15 hover:border-[#dfe31d]/50 text-xs uppercase text-white flex items-center whitespace-nowrap"
+                  >
+                    Google ↗
+                  </a>
                 </div>
                 {webStatus && <div className="text-[11px] uppercase text-[#98a0ae]">{webStatus}</div>}
                 {webResults.length > 0 && (

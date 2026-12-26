@@ -25,6 +25,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </div>
         <div className="geo-ring geo-ring-1" />
         <div className="geo-ring geo-ring-2" />
+        <div className="geo-ring geo-ring-3" />
         <div className="relative z-10">{children}</div>
       </body>
     </html>

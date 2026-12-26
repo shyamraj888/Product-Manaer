@@ -1028,6 +1028,8 @@ export default function DashboardClient({ user, initialCategories, initialProduc
         open={modalOpen}
         editing={editing}
         categories={categories}
+        brands={Array.from(new Set(products.map((p) => p.brand))).sort()}
+        onCategoriesChange={setCategories}
         onClose={() => setModalOpen(false)}
         onSaved={(prod, isEdit) => {
           setProducts((prev) => (isEdit ? prev.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...prev]));
