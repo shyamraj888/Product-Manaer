@@ -9,8 +9,8 @@ const oswald = Oswald({
 });
 
 export const metadata: Metadata = {
-  title: "Protech — Inventory",
-  description: "Full-stack product unit management"
+  title: "ProductGet — Inventory",
+  description: "Full-stack ProductGet inventory & stock control"
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

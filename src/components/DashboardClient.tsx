@@ -357,7 +357,7 @@ export default function DashboardClient({ user, initialCategories, initialProduc
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
-    a.download = "protech-inventory.csv";
+    a.download = "productget-inventory.csv";
     a.click();
     notify(`CSV · ${filtered.length}`);
   }
@@ -365,7 +365,7 @@ export default function DashboardClient({ user, initialCategories, initialProduc
   function exportJSON() {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ products, categories, logs }, null, 2)], { type: "application/json" }));
-    a.download = "protech-backup.json";
+    a.download = "productget-backup.json";
     a.click();
     setAdminOpen(false);
     notify("Backup saved");
@@ -441,8 +441,9 @@ export default function DashboardClient({ user, initialCategories, initialProduc
       <header className="sticky top-0 z-30 border-b border-white/10" style={{ background: "rgba(18,20,26,0.82)", backdropFilter: "blur(16px)" }}>
         <div className="max-w-[1440px] mx-auto px-5 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-5 lg:gap-7">
-            <button onClick={() => { resetFilters(); setView("catalog"); }} className="wordmark text-xl uppercase text-white">
-              Protech
+            <button onClick={() => { resetFilters(); setView("catalog"); }} className="wordmark text-xl uppercase text-white inline-flex items-baseline gap-0.5">
+              <span>Product</span>
+              <span className="text-[#dfe31d]">Get</span>
             </button>
 
             <button

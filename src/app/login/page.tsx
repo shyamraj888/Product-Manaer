@@ -44,7 +44,10 @@ export default function LoginPage() {
       <div className="w-full max-w-sm rounded-2xl glass p-7 space-y-6 view-enter">
         <div className="flex items-end justify-between">
           <div>
-            <div className="wordmark text-2xl uppercase text-white">Protech</div>
+            <div className="wordmark text-2xl uppercase text-white inline-flex items-baseline gap-0.5">
+              <span>Product</span>
+              <span className="text-[#dfe31d]">Get</span>
+            </div>
             <h1 className="title-reveal text-4xl uppercase leading-none mt-2">
               {mode === "login" ? "Sign In" : "Register"}
             </h1>

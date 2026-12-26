@@ -88,7 +88,7 @@ export async function GET(req: Request) {
   const minMatch = tokens.length <= 2 ? tokens.length : Math.ceil(tokens.length * 0.6);
   try {
     const wpUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=8&prop=pageimages&pithumbsize=500&format=json`;
-    const res = await fetch(wpUrl, { headers: { "User-Agent": "ProtechInventory/1.0" }, next: { revalidate: 300 } });
+    const res = await fetch(wpUrl, { headers: { "User-Agent": "ProductGet/1.0" }, next: { revalidate: 300 } });
     if (res.ok) {
       const data = await res.json();
       const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
   // 4. Strict Wikimedia Commons match (requires >= 60% token match, zero random fallbacks!)
   try {
     const cmUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=12&prop=imageinfo&iiprop=url|mime&iiurlwidth=480&format=json`;
-    const res = await fetch(cmUrl, { headers: { "User-Agent": "ProtechInventory/1.0" }, next: { revalidate: 300 } });
+    const res = await fetch(cmUrl, { headers: { "User-Agent": "ProductGet/1.0" }, next: { revalidate: 300 } });
     if (res.ok) {
       const data = await res.json();
       const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
