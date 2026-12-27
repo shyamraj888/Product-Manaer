@@ -154,24 +154,6 @@ body {
   100% { transform: translate(18vw, -16vh) scale(1.18); }
 }
 
-/* Visible diagonal light sweep */
-.sweep-line {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  width: 260px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.065), transparent);
-  transform: skewX(-18deg);
-  pointer-events: none;
-  z-index: 0;
-  animation: sweepAcross 11s linear infinite;
-}
-
-@keyframes sweepAcross {
-  0% { left: -340px; }
-  100% { left: 118vw; }
-}
-
 .glass {
   background: rgba(22, 25, 32, 0.68);
   backdrop-filter: blur(18px);

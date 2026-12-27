@@ -25,7 +25,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="orb orb-1" />
           <div className="orb orb-2" />
           <div className="orb orb-3" />
-          <div className="sweep-line" />
         </div>
         <div className="geo-ring geo-ring-1" />
         <div className="geo-ring geo-ring-2" />
