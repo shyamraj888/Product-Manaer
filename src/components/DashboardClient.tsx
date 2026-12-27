@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ProductModal from "./ProductModal";
 import type { HistoryItem, ProductItem, SessionUser } from "./types";
@@ -98,6 +98,11 @@ export default function DashboardClient({ user, initialCategories, initialProduc
   // Instant local pending stock deltas (only committed to DB on Submit click!)
   const [pendingDeltas, setPendingDeltas] = useState<Record<string, number>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [editingStockId, setEditingStockId] = useState<string | null>(null);
+  const [editingStockVal, setEditingStockVal] = useState("");
+  const [scrollPct, setScrollPct] = useState(0);
+  const syncSigRef = useRef("");
+  const gridRef = useRef<HTMLDivElement>(null);
 
   // Filters
   const [category, setCategory] = useState("ALL");
@@ -196,34 +201,127 @@ export default function DashboardClient({ user, initialCategories, initialProduc
     });
   }
 
-  /* Single atomic DB submit when user clicks Submit */
+  /* Single fast OPTIMISTIC DB submit (UI updates instantaneously in <16ms!) */
   async function submitStockDelta(id: string) {
     const delta = pendingDeltas[id] || 0;
     if (delta === 0) return;
+    const prevProduct = products.find((p) => p.id === id);
+    if (!prevProduct) return;
+
+    const nextStock = Math.max(0, prevProduct.stock + delta);
+    const optimisticLog: HistoryItem = {
+      id: `opt-${Date.now()}`,
+      sku: prevProduct.sku,
+      name: prevProduct.name,
+      type: delta > 0 ? "Stock In" : "Stock Out",
+      delta: delta > 0 ? `+${delta}` : `${delta}`,
+      note: `${prevProduct.stock} → ${nextStock}`,
+      actor: user.name,
+      createdAt: new Date().toISOString()
+    };
+
+    // Update UI immediately — zero lag!
+    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, stock: nextStock } : p)));
+    setLogs((prev) => [optimisticLog, ...prev]);
+    cancelPendingDelta(id);
+    notify(`${prevProduct.sku}: ${nextStock} pc`);
+
     setSubmittingId(id);
     try {
       const res = await fetch(`/api/products/${id}/stock`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ delta })
+        body: JSON.stringify({ setStock: nextStock })
       });
       if (!res.ok) {
-        notify("Update failed");
+        setProducts((prev) => prev.map((p) => (p.id === id ? prevProduct : p)));
+        setLogs((prev) => prev.filter((l) => l.id !== optimisticLog.id));
+        notify("Sync failed — reverted");
         return;
       }
       const data = await res.json();
-      if (data.product) {
-        setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
-      }
-      if (data.log) {
-        setLogs((prev) => [data.log, ...prev]);
-      }
-      cancelPendingDelta(id);
-      notify(`${data.product.sku}: ${data.product.stock} pc`);
+      if (data.product) setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
+      if (data.log) setLogs((prev) => prev.map((l) => (l.id === optimisticLog.id ? data.log : l)));
+      syncSigRef.current = "";
+    } catch {
+      setProducts((prev) => prev.map((p) => (p.id === id ? prevProduct : p)));
+      setLogs((prev) => prev.filter((l) => l.id !== optimisticLog.id));
+      notify("Offline — reverted");
     } finally {
       setSubmittingId(null);
     }
   }
+
+  /* Click-to-edit exact stock number (e.g. 60 -> 0 in one shot!) */
+  async function commitExactStock(p: ProductItem, rawValue: string) {
+    setEditingStockId(null);
+    const parsed = Math.max(0, Math.floor(Number(rawValue)));
+    if (Number.isNaN(parsed) || parsed === p.stock) {
+      cancelPendingDelta(p.id);
+      return;
+    }
+    const delta = parsed - p.stock;
+    setPendingDeltas((prev) => ({ ...prev, [p.id]: delta }));
+  }
+
+  /* Fast Real-Time Multi-Device Sync (polls tiny 40-byte signature every 2.5s) */
+  useEffect(() => {
+    let active = true;
+    async function checkSync() {
+      if (!active || document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(`/api/sync?sig=${encodeURIComponent(syncSigRef.current)}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.sig) syncSigRef.current = data.sig;
+        if (data.changed && active) {
+          if (Array.isArray(data.products)) setProducts(data.products);
+          if (Array.isArray(data.logs)) setLogs(data.logs);
+          if (Array.isArray(data.categories) && data.categories.length > 0) setCategories(data.categories);
+        }
+      } catch {
+        // ignore transient network blip
+      }
+    }
+    const timer = setInterval(checkSync, 2500);
+    window.addEventListener("focus", checkSync);
+    document.addEventListener("visibilitychange", checkSync);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", checkSync);
+      document.removeEventListener("visibilitychange", checkSync);
+    };
+  }, []);
+
+  /* Scroll Progress Bar */
+  useEffect(() => {
+    function onScroll() {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      setScrollPct(h > 0 ? Math.min(100, Math.round((window.scrollY / h) * 100)) : 0);
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  /* Smooth Scroll-Reveal on Product Cards */
+  useEffect(() => {
+    if (view !== "catalog" || !gridRef.current) return;
+    const cards = Array.from(gridRef.current.querySelectorAll(".scroll-reveal"));
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("in-view");
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: "40px" }
+    );
+    cards.forEach((c) => io.observe(c));
+    return () => io.disconnect();
+  }, [view, products.length, category, search, selectedBrands.length, selectedStatuses.length, hubFilter, savedOnly]);
 
   async function toggleWatch(p: ProductItem) {
     const next = !p.watched;
@@ -236,13 +334,20 @@ export default function DashboardClient({ user, initialCategories, initialProduc
   }
 
   async function deleteProduct(p: ProductItem) {
-    const res = await fetch(`/api/products/${p.id}`, { method: "DELETE" });
-    if (!res.ok) return;
+    const prevProducts = products;
     setProducts((prev) => prev.filter((x) => x.id !== p.id));
     setDeleteConfirm(null);
     setView("catalog");
-    refreshHistory();
     notify(`Removed ${p.sku}`);
+
+    const res = await fetch(`/api/products/${p.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      setProducts(prevProducts);
+      notify("Delete failed — reverted");
+      return;
+    }
+    syncSigRef.current = "";
+    refreshHistory();
   }
 
   async function transferHub(p: ProductItem) {
@@ -282,23 +387,29 @@ export default function DashboardClient({ user, initialCategories, initialProduc
 
   async function bulkDeleteSelected() {
     if (bulkIds.length === 0) return;
-    const res = await fetch("/api/products/bulk-delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: bulkIds })
-    });
-    if (!res.ok) {
-      notify("Delete failed");
-      return;
-    }
-    const data = await res.json();
-    const removedSet = new Set(data.ids || bulkIds);
+    const idsToDelete = [...bulkIds];
+    const removedSet = new Set(idsToDelete);
+    const prevProducts = products;
+
+    // Instant optimistic removal
     setProducts((prev) => prev.filter((p) => !removedSet.has(p.id)));
     setBulkIds([]);
     setBulkDeleteConfirm(false);
     setBulkMode(false);
+    notify(`Deleted ${idsToDelete.length}`);
+
+    const res = await fetch("/api/products/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: idsToDelete })
+    });
+    if (!res.ok) {
+      setProducts(prevProducts);
+      notify("Delete failed — reverted");
+      return;
+    }
+    syncSigRef.current = "";
     refreshHistory();
-    notify(`Deleted ${data.deletedCount || removedSet.size}`);
   }
 
   async function restockAllLow() {
@@ -437,6 +548,7 @@ export default function DashboardClient({ user, initialCategories, initialProduc
 
   return (
     <div className="min-h-screen">
+      <div className="scroll-progress" style={{ width: `${scrollPct}%` }} />
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10" style={{ background: "rgba(18,20,26,0.82)", backdropFilter: "blur(16px)" }}>
         <div className="max-w-[1440px] mx-auto px-5 lg:px-8 h-16 flex items-center justify-between gap-4">
@@ -700,8 +812,8 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                   <button onClick={resetFilters} className="px-4 py-2 rounded-full bg-[#252933] border border-[#dfe31d]/50 text-xs uppercase text-[#dfe31d]">Reset</button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
-                  {filtered.map((p) => {
+                <div ref={gridRef} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                  {filtered.map((p, idx) => {
                     const delta = pendingDeltas[p.id] || 0;
                     const displayStock = p.stock + delta;
                     const st = getStatus(displayStock, p.minStock);
@@ -711,7 +823,8 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                     return (
                       <article
                         key={p.id}
-                        className={`pt-card glass rounded-2xl p-3.5 flex flex-col gap-3 cursor-pointer ${isPicked ? "ring-2 ring-[#dfe31d]" : ""}`}
+                        style={{ transitionDelay: `${Math.min((idx % 6) * 45, 220)}ms` }}
+                        className={`pt-card scroll-reveal glass rounded-2xl p-3.5 flex flex-col gap-3 cursor-pointer ${isPicked ? "ring-2 ring-[#dfe31d]" : ""}`}
                         onClick={() => {
                           if (bulkMode) {
                             setBulkIds((prev) => (isPicked ? prev.filter((x) => x !== p.id) : [...prev, p.id]));
@@ -752,7 +865,30 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                             <span className="text-xl text-white">₹{p.price.toLocaleString("en-IN")}</span>
                             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                               <button onClick={() => queueStockDelta(p, -1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">-</button>
-                              <span className={`min-w-[36px] text-center text-xs ${delta !== 0 ? "text-[#dfe31d]" : displayStock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}>{displayStock}</span>
+                              {editingStockId === p.id ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  autoFocus
+                                  value={editingStockVal}
+                                  onChange={(e) => setEditingStockVal(e.target.value)}
+                                  onBlur={() => commitExactStock(p, editingStockVal)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") commitExactStock(p, editingStockVal);
+                                    if (e.key === "Escape") setEditingStockId(null);
+                                  }}
+                                  className="w-12 h-7 text-center rounded-lg bg-black/50 border border-[#dfe31d]/70 text-xs text-white outline-none"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  title="Click to type exact stock"
+                                  onClick={() => { setEditingStockId(p.id); setEditingStockVal(String(displayStock)); }}
+                                  className={`min-w-[36px] h-7 px-1 rounded-lg hover:bg-white/10 text-center text-xs transition ${delta !== 0 ? "text-[#dfe31d]" : displayStock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}
+                                >
+                                  {displayStock}
+                                </button>
+                              )}
                               <button onClick={() => queueStockDelta(p, 1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">+</button>
                             </div>
                           </div>
@@ -828,9 +964,30 @@ export default function DashboardClient({ user, initialCategories, initialProduc
 
                 <div className="flex items-end justify-between border-y border-white/10 py-4">
                   <span className="text-4xl text-white">₹{activeDetail.price.toLocaleString("en-IN")}</span>
-                  <span className={`text-2xl ${delta !== 0 || displayStock < activeDetail.minStock ? "text-[#dfe31d]" : "text-white"}`}>
-                    {displayStock} <span className="text-xs text-[#98a0ae]">/ min {activeDetail.minStock}</span>
-                  </span>
+                  {editingStockId === activeDetail.id ? (
+                    <input
+                      type="number"
+                      min={0}
+                      autoFocus
+                      value={editingStockVal}
+                      onChange={(e) => setEditingStockVal(e.target.value)}
+                      onBlur={() => commitExactStock(activeDetail, editingStockVal)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitExactStock(activeDetail, editingStockVal);
+                        if (e.key === "Escape") setEditingStockId(null);
+                      }}
+                      className="w-24 h-10 text-center rounded-xl bg-black/50 border border-[#dfe31d]/70 text-2xl text-white outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      title="Click to type exact stock"
+                      onClick={() => { setEditingStockId(activeDetail.id); setEditingStockVal(String(displayStock)); }}
+                      className={`text-2xl px-2 py-0.5 rounded-lg hover:bg-white/10 transition ${delta !== 0 || displayStock < activeDetail.minStock ? "text-[#dfe31d]" : "text-white"}`}
+                    >
+                      {displayStock} <span className="text-xs text-[#98a0ae]">/ min {activeDetail.minStock}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-4 gap-2">

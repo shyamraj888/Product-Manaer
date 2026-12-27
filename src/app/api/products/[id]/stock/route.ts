@@ -4,7 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 
 const stockSchema = z.object({
-  delta: z.coerce.number().int().min(-10000).max(10000)
+  delta: z.coerce.number().int().min(-100000).max(100000).optional(),
+  setStock: z.coerce.number().int().min(0).max(1000000).optional()
 });
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
@@ -14,16 +15,19 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   try {
     const body = await req.json();
     const parsed = stockSchema.safeParse(body);
-    if (!parsed.success || parsed.data.delta === 0) {
-      return NextResponse.json({ error: "Invalid delta" }, { status: 400 });
+    if (!parsed.success || (parsed.data.delta === undefined && parsed.data.setStock === undefined)) {
+      return NextResponse.json({ error: "Invalid stock update" }, { status: 400 });
     }
 
     const existing = await prisma.product.findUnique({ where: { id: params.id } });
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-    const nextStock = Math.max(0, existing.stock + parsed.data.delta);
-    const actualDelta = nextStock - existing.stock;
+    const nextStock =
+      parsed.data.setStock !== undefined
+        ? Math.max(0, parsed.data.setStock)
+        : Math.max(0, existing.stock + (parsed.data.delta || 0));
 
+    const actualDelta = nextStock - existing.stock;
     if (actualDelta === 0) {
       return NextResponse.json({ product: existing, unchanged: true });
     }
