@@ -307,7 +307,7 @@ export default function ProductModal({ open, editing, categories, brands, onCate
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="space-y-1 block">
               <span className="text-[11px] uppercase text-[#98a0ae]">SKU</span>
               <input value={sku} onChange={(e) => setSku(e.target.value)} className="w-full h-10 px-3.5 rounded-xl bg-black/30 border border-white/10 text-white outline-none focus:border-[#dfe31d]/60" />
@@ -340,14 +340,6 @@ export default function ProductModal({ open, editing, categories, brands, onCate
                 </select>
               )}
             </div>
-            <label className="space-y-1 block">
-              <span className="text-[11px] uppercase text-[#98a0ae]">Hub</span>
-              <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-black/30 border border-white/10 text-white outline-none">
-                <option>Unit A · North</option>
-                <option>Unit B · Central</option>
-                <option>Unit C · East</option>
-              </select>
-            </label>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

@@ -463,8 +463,8 @@ export default function DashboardClient({ user, initialCategories, initialProduc
   }
 
   function exportCSV() {
-    const rows = [["SKU", "Brand", "Name", "Category", "Hub", "Supplier", "Price_INR", "Stock", "Min", "Status"]];
-    filtered.forEach((p) => rows.push([p.sku, p.brand, p.name, p.category, p.unit, p.supplier, String(p.price), String(p.stock), String(p.minStock), getStatus(p.stock, p.minStock)]));
+    const rows = [["SKU", "Brand", "Name", "Category", "Supplier", "Price_INR", "Stock", "Min", "Status"]];
+    filtered.forEach((p) => rows.push([p.sku, p.brand, p.name, p.category, p.supplier, String(p.price), String(p.stock), String(p.minStock), getStatus(p.stock, p.minStock)]));
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
@@ -574,12 +574,26 @@ export default function DashboardClient({ user, initialCategories, initialProduc
           </div>
 
           <div className="flex items-center gap-2 text-xs uppercase">
-            <button onClick={() => { setView("catalog"); setTimeout(() => searchRef.current?.focus(), 40); }} className="w-9 h-9 rounded-full glass hover:border-white/30 text-white" title="Search">⌕</button>
-            <button onClick={() => { setBulkMode((v) => !v); setBulkIds([]); setBulkDeleteConfirm(false); }} className={`hidden sm:inline-flex items-center h-9 px-3 rounded-full border transition ${bulkMode ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>Select</button>
-            <button onClick={exportCSV} className="hidden sm:inline-flex items-center h-9 px-3 rounded-full glass hover:border-white/30 text-white">↓ CSV</button>
-            <button onClick={() => { setSavedOnly((v) => !v); setView("catalog"); }} className={`h-9 px-3 rounded-full border transition ${savedOnly ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>♥ {savedCount}</button>
-            <button onClick={() => setAdminOpen(true)} className="h-9 px-3 rounded-full glass hover:border-white/30 text-white">Admin</button>
-            <button onClick={handleLogout} className="hidden sm:inline-flex items-center h-9 px-3 rounded-full glass text-[#b4bcc8] hover:text-white">{user.name} · Out</button>
+            <button onClick={() => { setView("catalog"); setTimeout(() => searchRef.current?.focus(), 40); }} className="w-10 h-10 rounded-full glass hover:border-white/40 text-white flex items-center justify-center transition" title="Search">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.35-4.35" />
+              </svg>
+            </button>
+            <button onClick={() => { setBulkMode((v) => !v); setBulkIds([]); setBulkDeleteConfirm(false); }} className={`hidden sm:inline-flex items-center h-10 px-3.5 rounded-full border transition ${bulkMode ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>Select</button>
+            <button onClick={exportCSV} className="hidden sm:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full glass hover:border-white/40 text-white">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+              CSV
+            </button>
+            <button onClick={() => { setSavedOnly((v) => !v); setView("catalog"); }} className={`h-10 px-3.5 rounded-full border flex items-center gap-1.5 transition ${savedOnly ? "bg-[#252933] border-[#dfe31d]/55 text-[#dfe31d]" : "glass text-white"}`}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill={savedOnly ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2"><path d="M12 20.5l-1.45-1.32C5.4 14.36 2 11.28 2 7.5A4.5 4.5 0 016.5 3c1.74 0 3.41.81 4.5 2.09A5.98 5.98 0 0115.5 3 4.5 4.5 0 0120 7.5c0 3.78-3.4 6.86-8.55 11.54L12 20.5z"/></svg>
+              <span className="text-sm">{savedCount}</span>
+            </button>
+            <button onClick={() => setAdminOpen(true)} className="h-10 px-3.5 rounded-full glass hover:border-white/40 text-white flex items-center gap-1.5">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>
+              <span className="hidden sm:inline">Admin</span>
+            </button>
+            <button onClick={handleLogout} className="hidden sm:inline-flex items-center h-10 px-3.5 rounded-full glass text-[#b4bcc8] hover:text-white">{user.name} · Out</button>
           </div>
         </div>
       </header>
@@ -621,9 +635,11 @@ export default function DashboardClient({ user, initialCategories, initialProduc
               )}
 
               <div className="border-t border-white/10 pt-4">
-                <button onClick={() => setOpenAcc((a) => ({ ...a, price: !a.price }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
+                <button onClick={() => setOpenAcc((a) => ({ ...a, price: !a.price }))} className="w-full flex justify-between items-center text-lg uppercase text-white hover:text-[#dfe31d] transition">
                   <span>Price</span>
-                  <span className="text-xs text-[#98a0ae]">{openAcc.price ? "−" : "+"}</span>
+                  <span className={`w-8 h-8 rounded-full glass border border-white/20 flex items-center justify-center transition-transform duration-200 ${openAcc.price ? "rotate-180" : ""}`}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </span>
                 </button>
                 {openAcc.price && (
                   <div className="pt-3 space-y-2">
@@ -637,9 +653,11 @@ export default function DashboardClient({ user, initialCategories, initialProduc
               </div>
 
               <div className="border-t border-white/10 pt-4">
-                <button onClick={() => setOpenAcc((a) => ({ ...a, brand: !a.brand }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
+                <button onClick={() => setOpenAcc((a) => ({ ...a, brand: !a.brand }))} className="w-full flex justify-between items-center text-lg uppercase text-white hover:text-[#dfe31d] transition">
                   <span>Brand</span>
-                  <span className="text-xs text-[#98a0ae]">{openAcc.brand ? "−" : "+"}</span>
+                  <span className={`w-8 h-8 rounded-full glass border border-white/20 flex items-center justify-center transition-transform duration-200 ${openAcc.brand ? "rotate-180" : ""}`}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </span>
                 </button>
                 {openAcc.brand && (
                   <div className="pt-3 space-y-2.5">
@@ -660,9 +678,11 @@ export default function DashboardClient({ user, initialCategories, initialProduc
               </div>
 
               <div className="border-t border-white/10 pt-4">
-                <button onClick={() => setOpenAcc((a) => ({ ...a, status: !a.status }))} className="w-full flex justify-between items-center text-lg uppercase text-white">
+                <button onClick={() => setOpenAcc((a) => ({ ...a, status: !a.status }))} className="w-full flex justify-between items-center text-lg uppercase text-white hover:text-[#dfe31d] transition">
                   <span>Status</span>
-                  <span className="text-xs text-[#98a0ae]">{openAcc.status ? "−" : "+"}</span>
+                  <span className={`w-8 h-8 rounded-full glass border border-white/20 flex items-center justify-center transition-transform duration-200 ${openAcc.status ? "rotate-180" : ""}`}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </span>
                 </button>
                 {openAcc.status && (
                   <div className="pt-3 space-y-2">
@@ -677,14 +697,6 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                     })}
                   </div>
                 )}
-              </div>
-
-              <div className="border-t border-white/10 pt-4">
-                <div className="text-xs uppercase text-[#98a0ae] mb-2">Hub</div>
-                <select value={hubFilter} onChange={(e) => setHubFilter(e.target.value)} className="w-full h-9 px-3 rounded-full glass text-xs uppercase text-white outline-none">
-                  <option value="ALL">All Hubs</option>
-                  {HUBS.map((h) => <option key={h} value={h}>{h}</option>)}
-                </select>
               </div>
             </aside>
 
@@ -863,8 +875,10 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                           <div className="text-base uppercase text-white truncate">{p.name}</div>
                           <div className="flex items-center justify-between pt-0.5 gap-2">
                             <span className="text-xl text-white">₹{p.price.toLocaleString("en-IN")}</span>
-                            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                              <button onClick={() => queueStockDelta(p, -1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">-</button>
+                            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                              <button onClick={() => queueStockDelta(p, -1)} className="w-8 h-8 rounded-full glass border border-white/20 hover:border-white/50 flex items-center justify-center transition" aria-label="Decrease">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M5 12h14"/></svg>
+                              </button>
                               {editingStockId === p.id ? (
                                 <input
                                   type="number"
@@ -877,19 +891,21 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                                     if (e.key === "Enter") commitExactStock(p, editingStockVal);
                                     if (e.key === "Escape") setEditingStockId(null);
                                   }}
-                                  className="w-12 h-7 text-center rounded-lg bg-black/50 border border-[#dfe31d]/70 text-xs text-white outline-none"
+                                  className="w-12 h-8 text-center rounded-lg bg-black/50 border border-[#dfe31d]/70 text-sm text-white outline-none"
                                 />
                               ) : (
                                 <button
                                   type="button"
                                   title="Click to type exact stock"
                                   onClick={() => { setEditingStockId(p.id); setEditingStockVal(String(displayStock)); }}
-                                  className={`min-w-[36px] h-7 px-1 rounded-lg hover:bg-white/10 text-center text-xs transition ${delta !== 0 ? "text-[#dfe31d]" : displayStock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}
+                                  className={`min-w-[36px] h-8 px-1 rounded-lg hover:bg-white/10 text-center text-sm transition ${delta !== 0 ? "text-[#dfe31d]" : displayStock < p.minStock ? "text-[#dfe31d]" : "text-white"}`}
                                 >
                                   {displayStock}
                                 </button>
                               )}
-                              <button onClick={() => queueStockDelta(p, 1)} className="w-7 h-7 rounded-full glass hover:border-white/40 text-sm">+</button>
+                              <button onClick={() => queueStockDelta(p, 1)} className="w-8 h-8 rounded-full glass border border-white/20 hover:border-white/50 flex items-center justify-center transition" aria-label="Increase">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                              </button>
                             </div>
                           </div>
 
@@ -935,15 +951,20 @@ export default function DashboardClient({ user, initialCategories, initialProduc
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase">
               <button onClick={() => setView("catalog")} className="text-[#b4bcc8] hover:text-white">← Back</button>
               <div className="flex gap-2">
-                <button onClick={() => { setEditing(activeDetail); setModalOpen(true); }} className="h-8 px-4 rounded-full glass text-white">Edit</button>
-                <button onClick={() => transferHub(activeDetail)} className="h-8 px-4 rounded-full glass text-[#dfe31d]">Transfer</button>
+                <button onClick={() => { setEditing(activeDetail); setModalOpen(true); }} className="h-9 px-4 rounded-full glass text-white flex items-center gap-1.5">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  Edit
+                </button>
                 {deleteConfirm === activeDetail.id ? (
                   <>
-                    <button onClick={() => deleteProduct(activeDetail)} className="h-8 px-4 rounded-full bg-[#dfe31d] text-[#080808]">Confirm</button>
-                    <button onClick={() => setDeleteConfirm(null)} className="h-8 px-3 rounded-full glass text-white">Cancel</button>
+                    <button onClick={() => deleteProduct(activeDetail)} className="h-9 px-4 rounded-full bg-[#dfe31d] text-[#080808]">Confirm</button>
+                    <button onClick={() => setDeleteConfirm(null)} className="h-9 px-3 rounded-full glass text-white">Cancel</button>
                   </>
                 ) : (
-                  <button onClick={() => setDeleteConfirm(activeDetail.id)} className="h-8 px-4 rounded-full glass text-[#b4bcc8] hover:text-white">Delete</button>
+                  <button onClick={() => setDeleteConfirm(activeDetail.id)} className="h-9 px-4 rounded-full glass text-[#b4bcc8] hover:text-white flex items-center gap-1.5">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+                    Delete
+                  </button>
                 )}
               </div>
             </div>
@@ -958,7 +979,7 @@ export default function DashboardClient({ user, initialCategories, initialProduc
 
               <div className="space-y-5">
                 <div>
-                  <div className="text-xs uppercase text-[#98a0ae]">{activeDetail.brand} · {activeDetail.sku} · {activeDetail.unit} · {activeDetail.supplier}</div>
+                  <div className="text-xs uppercase text-[#98a0ae]">{activeDetail.brand} · {activeDetail.sku} · {activeDetail.supplier}</div>
                   <h1 className="title-reveal text-4xl uppercase mt-1">{activeDetail.name}</h1>
                 </div>
 
@@ -1117,24 +1138,6 @@ export default function DashboardClient({ user, initialCategories, initialProduc
                   </div>
                 );
               })}
-
-              <div className="border-t border-white/10 pt-4 space-y-2.5">
-                {HUBS.map((h) => {
-                  const qty = products.filter((p) => p.unit === h).reduce((s, p) => s + p.stock, 0);
-                  const maxQ = Math.max(1, products.reduce((s, p) => s + p.stock, 0));
-                  return (
-                    <div key={h} className="space-y-1">
-                      <div className="flex justify-between text-xs uppercase text-[#b4bcc8]">
-                        <span>{h}</span>
-                        <span>{qty} pc</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div className="h-full rounded-full bg-white" style={{ width: `${Math.round((qty / maxQ) * 100)}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           </div>
         </main>
